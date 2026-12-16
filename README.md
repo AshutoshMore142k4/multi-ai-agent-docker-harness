@@ -12,6 +12,25 @@ Type a task in a chat box. The backend starts a throwaway container with no netw
 
 > **Project status: early.** The agent pipeline, sandbox and guardrails below are implemented. Observability and evals are being built in the open, part by part; the [roadmap](#roadmap) shows what is done. Do not expose this to untrusted users yet.
 
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/dark.png" width="760" alt="A finished run in dark mode: the planner's steps and acceptance checks, the coder's tool calls with real command output, the reviewer asking for a missing test, then approval">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/home.png" width="760" alt="The task form with example prompts">
+</p>
+
+<details>
+<summary>The whole run, from plan to download</summary>
+<p align="center">
+  <img src="docs/screenshots/run.png" width="760" alt="Full run view ending with the reviewer's approval, the summary and a download button">
+</p>
+</details>
+
+<sub>Captured by the <a href=".github/workflows/screenshots.yml">Screenshots workflow</a> from the running app with real Docker containers. The model replies are scripted (<a href="tests/mock_neon.py">tests/mock_neon.py</a>), so these show how the system behaves, not how good any model is.</sub>
+
 ## Features
 
 - **Sandboxed execution**: non-root user, 512 MB memory, 1 CPU, 128 processes, no network, all Linux capabilities dropped, `no-new-privileges`.
