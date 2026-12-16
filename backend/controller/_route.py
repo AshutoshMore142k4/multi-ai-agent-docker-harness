@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator
 
 import brain
+from guardrails import find_secret
 
 from ._auth import current_user
 
@@ -22,6 +23,9 @@ class NewProject(BaseModel):
             raise ValueError("prompt is empty")
         if any(ord(c) < 32 and c not in "\n\r\t" for c in value):
             raise ValueError("prompt contains control characters")
+        found = find_secret(value)
+        if found:
+            raise ValueError(f"prompt looks like it contains a credential ({found}); remove it")
         return value
 
 
@@ -32,7 +36,10 @@ def health():
 
 @router.post("/projects")  # slice A: run a task
 def create_project(body: NewProject, user: str = Depends(current_user)):
-    return {"id": brain.start_project(user, body.prompt)}
+    try:
+        return {"id": brain.start_project(user, body.prompt)}
+    except brain.RateLimited as e:
+        raise HTTPException(429, str(e)) from e
 
 
 @router.get("/projects")

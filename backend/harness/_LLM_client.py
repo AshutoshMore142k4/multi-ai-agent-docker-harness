@@ -26,6 +26,7 @@ def _client():
 
 
 def chat(messages, tools):
-    """One LLM call. Returns the assistant message (with .content and .tool_calls)."""
+    """One LLM call. Returns the assistant message (.content, .tool_calls) and the tokens it cost."""
     response = _client().chat.completions.create(model=get_settings().model, messages=messages, tools=tools)
-    return response.choices[0].message
+    usage = response.usage
+    return response.choices[0].message, usage.total_tokens if usage else 0

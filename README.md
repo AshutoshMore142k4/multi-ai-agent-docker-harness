@@ -20,6 +20,8 @@ Type a task in a chat box. The backend starts a throwaway container with no netw
 - **Login and isolation**: Neon Auth JWTs verified against the branch JWKS; other users get `404`.
 - **Validated input**: typed settings checked at startup, strict schemas for every tool call, bounded prompt and file sizes.
 - **Bounded resources**: command output and workspace export are capped, files are limited to 100 MB, LLM calls have a timeout and retry limit.
+- **Guardrails**: credentials are rejected in prompts and redacted from everything saved or sent back to the model, obviously destructive commands are refused, tool output is marked as untrusted data.
+- **Budgets and limits**: tokens, steps and wall clock per run; concurrent and hourly runs per user.
 - **Full step log**, stored in Postgres and optionally streamed live over Neon Realtime.
 - **Downloadable results** as a zip through a short-lived signed URL.
 - **Parallel runs** with a configurable cap, and cleanup of leftover containers after a crash.
@@ -47,6 +49,7 @@ backend/
   DB/                Postgres tables and object storage
   harness/           agent loop, LLM client, tool schemas, tool execution
   sandbox/           container limits, exec, file transfer, cleanup
+  guardrails/        secret redaction, command policy, budgets
   sandbox.Dockerfile image every run starts from
 frontend/            Vite + React UI
 functions/live/      Neon Function that seals the realtime step-log query
@@ -104,6 +107,8 @@ The AI Gateway needs a Neon plan that includes it, with credits; otherwise every
 | `FORGE_MODEL` | Model name | `gpt-oss-120b` (gateway), `gpt-5-mini` (OpenAI) |
 | `FORGE_MAX_PARALLEL` | Sandboxes running at once | `3` |
 | `FORGE_MAX_STEPS` | Model turns per run | `25` |
+| `FORGE_MAX_TOKENS`, `FORGE_MAX_SECONDS` | Budget per run | `200000`, `900` |
+| `FORGE_MAX_ACTIVE_RUNS`, `FORGE_MAX_RUNS_PER_HOUR` | Limits per user | `2`, `20` |
 | `FORGE_LLM_TIMEOUT`, `FORGE_LLM_RETRIES` | Per-call timeout (seconds) and retries | `120`, `2` |
 | `SANDBOX_IMAGE` | Sandbox image | `forge-sandbox:latest` |
 | `CORS_ORIGINS`, `APP_ORIGIN` | Allowed UI origins | `http://localhost:5173` |
@@ -133,14 +138,21 @@ CI runs all of the above plus an end-to-end run against Postgres, an S3 mock and
 
 The **container is the security boundary**. Model-written code runs only inside it, with no network and no capabilities. Paths are confined to `/workspace`, and every database read is filtered by the authenticated user.
 
-Known gaps, all on the roadmap: there are no token or total-time budgets per run, no per-user rate limit, and no secret redaction. Total disk use of a workspace is not capped (single files are). A Docker container is also a weaker boundary than a microVM; do not run this for hostile tenants.
+| Layer | What it does | What it does not do |
+| --- | --- | --- |
+| Container | No network, no capabilities, resource limits | Not a microVM: kernel bugs are shared with the host |
+| Command policy | Refuses a short list of destructive commands early | Shell can be obfuscated; it is not a security control |
+| Redaction | Removes recognisable credential formats | Cannot spot an arbitrary password |
+| Budgets and rate limits | Bound cost per run and per user | Token use is counted after each call, so one call can overshoot |
+
+Total disk use of a workspace is not capped (single files are). A Docker container is also a weaker boundary than a microVM; do not run this for hostile tenants.
 
 ## Roadmap
 
 - [x] Single-agent loop, Docker sandbox, step log, downloads, login
 - [x] CI, lockfile, linting, unit tests
 - [x] Typed config, input validation, sandbox hardening
-- [ ] Guardrails: secret redaction, tool policy, token and time budgets, rate limits
+- [x] Guardrails: secret redaction, tool policy, token and time budgets, rate limits
 - [ ] Multi-agent pipeline: planner, coder, reviewer
 - [ ] Observability: structured logs, OpenTelemetry traces, Prometheus metrics, Grafana
 - [ ] Evals with hidden tests and published results

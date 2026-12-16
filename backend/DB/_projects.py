@@ -48,8 +48,24 @@ def init_schema():
         db.execute(SCHEMA)
 
 
-def create_project(user_id, prompt):
-    with _db() as db:
+class RateLimited(Exception):
+    pass
+
+
+def create_project(user_id, prompt, max_active, max_per_hour):
+    """Insert a run unless the user is over a limit. The lock stops two requests slipping past together."""
+    with _db() as db, db.transaction():
+        db.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (user_id,))
+        used = db.execute(
+            "SELECT count(*) FILTER (WHERE status IN ('queued', 'running')) AS active, "
+            "count(*) FILTER (WHERE created_at > now() - interval '1 hour') AS recent "
+            "FROM projects WHERE user_id = %s",
+            (user_id,),
+        ).fetchone()
+        if used["active"] >= max_active:
+            raise RateLimited(f"You already have {used['active']} runs in progress. Wait for one to finish.")
+        if used["recent"] >= max_per_hour:
+            raise RateLimited(f"Limit of {max_per_hour} runs per hour reached. Try again later.")
         row = db.execute(
             "INSERT INTO projects (user_id, prompt) VALUES (%s, %s) RETURNING id", (user_id, _text(prompt))
         ).fetchone()

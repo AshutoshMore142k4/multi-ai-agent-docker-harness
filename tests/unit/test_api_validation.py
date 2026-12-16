@@ -29,3 +29,16 @@ def test_prompt_is_trimmed(client):
 @pytest.mark.parametrize("path", ["/projects/nope", "/projects/nope/download"])
 def test_non_uuid_id_is_rejected_before_the_database(client, path):
     assert client.get(path).status_code == 422
+
+
+def test_prompt_with_a_credential_is_rejected(client):
+    response = client.post("/projects", json={"prompt": "deploy with AKIA" + "B" * 16})
+    assert response.status_code == 422 and "credential" in response.text
+
+
+def test_rate_limit_is_429(client, monkeypatch):
+    def limited(user, prompt):
+        raise brain.RateLimited("slow down")
+
+    monkeypatch.setattr(brain, "start_project", limited)
+    assert client.post("/projects", json={"prompt": "hi"}).status_code == 429

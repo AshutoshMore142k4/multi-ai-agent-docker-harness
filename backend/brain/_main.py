@@ -5,6 +5,7 @@ from functools import lru_cache
 
 import DB
 from config import get_settings
+from guardrails import BudgetExceeded, RunBudget
 from harness import StepLimitReached, run_agent
 from sandbox import Sandbox, WorkspaceTooLarge
 
@@ -18,7 +19,10 @@ def _slots():
 
 
 def start_project(user_id, prompt):
-    project_id = DB.create_project(user_id, prompt)
+    settings = get_settings()
+    project_id = DB.create_project(
+        user_id, prompt, settings.forge_max_active_runs, settings.forge_max_runs_per_hour
+    )
     threading.Thread(target=_run, args=(project_id, prompt), daemon=True).start()
     return project_id
 
@@ -29,13 +33,17 @@ def _run(project_id, prompt):
         try:
             DB.set_status(project_id, "running")
             sandbox = Sandbox.create()
+            settings = get_settings()
+            budget = RunBudget(settings.forge_max_tokens, settings.forge_max_seconds)
             try:
                 answer, status = run_agent(
-                    prompt, sandbox, max_steps=get_settings().forge_max_steps,
+                    prompt, sandbox, budget, max_steps=settings.forge_max_steps,
                     on_step=lambda n, tool, args, result: DB.save_step(project_id, n, tool, args, result),
                 ), "done"
             except StepLimitReached as e:
                 answer, status = str(e), "failed"
+            except BudgetExceeded as e:
+                answer, status = str(e), "budget_exceeded"
             try:
                 key = DB.upload_zip(project_id, sandbox.export_zip())
             except WorkspaceTooLarge as e:

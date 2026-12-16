@@ -11,4 +11,4 @@ pre { background: #111; color: #eee; padding: 8px; border-radius: 6px; overflow-
 .projects li { cursor: pointer; padding: 6px 0; }
 .muted { color: #666; }
 .error { color: #b91c1c; }
-.done { color: #15803d; } .failed { color: #b91c1c; } .running, .queued { color: #b45309; }
+.done { color: #15803d; } .failed, .budget_exceeded { color: #b91c1c; } .running, .queued { color: #b45309; }

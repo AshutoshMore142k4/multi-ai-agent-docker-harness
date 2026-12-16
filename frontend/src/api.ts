@@ -12,7 +12,7 @@ export type Step = { id: string | number; n: number; tool: string; args: string;
 export type Project = {
   id: string;
   prompt: string;
-  status: "queued" | "running" | "done" | "failed";
+  status: "queued" | "running" | "done" | "failed" | "budget_exceeded";
   answer?: string | null;
   steps?: Step[];
 };

@@ -4,7 +4,7 @@ from harness._execute_tools import execute
 
 
 class FakeSandbox:
-    def exec(self, cmd):
+    def exec(self, cmd, timeout):
         return 3, f"ran {cmd}"
 
     def read_file(self, path):

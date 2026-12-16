@@ -1,3 +1,5 @@
+from DB import RateLimited
+
 from ._main import get_download_url, get_project, list_projects, start_project
 
-__all__ = ["start_project", "get_project", "list_projects", "get_download_url"]
+__all__ = ["RateLimited", "start_project", "get_project", "list_projects", "get_download_url"]

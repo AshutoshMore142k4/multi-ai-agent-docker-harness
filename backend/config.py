@@ -28,6 +28,10 @@ class Settings(BaseSettings):
 
     forge_max_parallel: int = Field(3, ge=1, le=50)
     forge_max_steps: int = Field(25, ge=1, le=200)
+    forge_max_tokens: int = Field(200_000, ge=1000)  # per run
+    forge_max_seconds: int = Field(900, ge=10)  # per run
+    forge_max_active_runs: int = Field(2, ge=1)  # per user
+    forge_max_runs_per_hour: int = Field(20, ge=1)  # per user
     sandbox_image: str = "forge-sandbox:latest"
     cors_origins: str = "http://localhost:5173"
 

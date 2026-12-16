@@ -55,7 +55,7 @@ function ProjectView({ id, onFinished }: { id: string; onFinished: () => void })
   }, [id]);
 
   if (!project) return <p>Loading…</p>;
-  const finished = project.status === "done" || project.status === "failed";
+  const finished = project.status !== "queued" && project.status !== "running";
   return (
     <div className="card">
       <p className="muted">{project.prompt}</p>

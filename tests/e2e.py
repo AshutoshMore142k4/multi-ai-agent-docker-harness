@@ -42,4 +42,8 @@ data = httpx.get(url).content
 names = zipfile.ZipFile(io.BytesIO(data)).namelist()
 print("zip contents:", names)
 assert p["status"] == "done" and "app/fizzbuzz.py" in names
+# tests/local.env allows 2 runs an hour: the second is accepted, the third is refused
+codes = [httpx.post(f"{API}/projects", json={"prompt": "again"}, headers=alice).status_code for _ in range(2)]
+print("rate limit:", codes)
+assert codes == [200, 429]
 print("E2E PASS")
