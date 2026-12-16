@@ -1,6 +1,8 @@
 """HTTP only: parse the request, call brain, shape the response. No Docker, no SQL here."""
+from uuid import UUID
+
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 import brain
 
@@ -11,6 +13,16 @@ router = APIRouter()
 
 class NewProject(BaseModel):
     prompt: str = Field(min_length=1, max_length=4000)
+
+    @field_validator("prompt")
+    @classmethod
+    def clean(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("prompt is empty")
+        if any(ord(c) < 32 and c not in "\n\r\t" for c in value):
+            raise ValueError("prompt contains control characters")
+        return value
 
 
 @router.get("/health")
@@ -29,16 +41,16 @@ def list_projects(user: str = Depends(current_user)):
 
 
 @router.get("/projects/{project_id}")  # slice B: check a run
-def get_project(project_id: str, user: str = Depends(current_user)):
-    project = brain.get_project(user, project_id)
+def get_project(project_id: UUID, user: str = Depends(current_user)):
+    project = brain.get_project(user, str(project_id))
     if not project:
         raise HTTPException(404, "not found")
     return project
 
 
 @router.get("/projects/{project_id}/download")  # slice C: download files
-def download(project_id: str, user: str = Depends(current_user)):
-    url = brain.get_download_url(user, project_id)
+def download(project_id: UUID, user: str = Depends(current_user)):
+    url = brain.get_download_url(user, str(project_id))
     if not url:
         raise HTTPException(404, "no files yet")
     return {"url": url}

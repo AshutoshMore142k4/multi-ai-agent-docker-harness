@@ -10,6 +10,10 @@ SYSTEM_PROMPT = (
 )
 
 
+class StepLimitReached(Exception):
+    """The model was still calling tools when it ran out of turns."""
+
+
 def run_agent(task, sandbox, on_step=lambda *a: None, max_steps=25):
     messages = [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": task}]
     step = 0
@@ -32,4 +36,4 @@ def run_agent(task, sandbox, on_step=lambda *a: None, max_steps=25):
             step += 1
             on_step(step, call.function.name, call.function.arguments, result)
             messages.append({"role": "tool", "tool_call_id": call.id, "content": result})
-    return f"Stopped: hit the {max_steps}-step limit."
+    raise StepLimitReached(f"Stopped: hit the {max_steps}-step limit.")

@@ -1,5 +1,5 @@
 """Entry point: `uvicorn main:app --port 8000` from the backend/ folder."""
-import os
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -15,22 +15,32 @@ from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 
 import DB  # noqa: E402
 import sandbox  # noqa: E402
+from config import get_settings  # noqa: E402
 from controller import router  # noqa: E402
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+log = logging.getLogger("forge")
 
 
 @asynccontextmanager
 async def lifespan(_app):
+    problems = get_settings().problems()
+    if problems:
+        raise RuntimeError("Configuration errors:\n - " + "\n - ".join(problems))
     DB.init_schema()
     DB.fail_stuck_projects()
-    sandbox.cleanup_leftovers()
+    try:
+        sandbox.cleanup_leftovers()
+    except Exception:  # Docker down: keep serving history and downloads; new runs will fail
+        log.exception("could not reach Docker to clean up old sandboxes")
     yield
 
 
 app = FastAPI(title="Forge", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=os.getenv("CORS_ORIGINS", "http://localhost:5173").split(","),
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=get_settings().cors_origins.split(","),
+    allow_methods=["GET", "POST"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 app.include_router(router)

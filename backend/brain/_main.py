@@ -1,13 +1,20 @@
 """Business logic: runs one project from start to finish. The only module that wires the others."""
-import os
+import logging
 import threading
+from functools import lru_cache
 
 import DB
-from harness import run_agent
-from sandbox import Sandbox
+from config import get_settings
+from harness import StepLimitReached, run_agent
+from sandbox import Sandbox, WorkspaceTooLarge
 
-# Cap how many sandboxes run at once on this machine
-_slots = threading.Semaphore(int(os.getenv("FORGE_MAX_PARALLEL", "3")))
+log = logging.getLogger(__name__)
+
+
+@lru_cache(maxsize=1)
+def _slots():
+    """Caps how many sandboxes run at once on this machine."""
+    return threading.Semaphore(get_settings().forge_max_parallel)
 
 
 def start_project(user_id, prompt):
@@ -17,19 +24,28 @@ def start_project(user_id, prompt):
 
 
 def _run(project_id, prompt):
-    with _slots:
-        DB.set_status(project_id, "running")
+    with _slots():
         sandbox = None
         try:
+            DB.set_status(project_id, "running")
             sandbox = Sandbox.create()
-            answer = run_agent(
-                prompt, sandbox,
-                on_step=lambda n, tool, args, result: DB.save_step(project_id, n, tool, args, result),
-            )
-            key = DB.upload_zip(project_id, sandbox.export_zip())
-            DB.finish_project(project_id, "done", answer, key)
-        except Exception as e:
-            DB.finish_project(project_id, "failed", f"{type(e).__name__}: {e}", None)
+            try:
+                answer, status = run_agent(
+                    prompt, sandbox, max_steps=get_settings().forge_max_steps,
+                    on_step=lambda n, tool, args, result: DB.save_step(project_id, n, tool, args, result),
+                ), "done"
+            except StepLimitReached as e:
+                answer, status = str(e), "failed"
+            try:
+                key = DB.upload_zip(project_id, sandbox.export_zip())
+            except WorkspaceTooLarge as e:
+                key, answer = None, f"{answer}\n\nFiles were not saved: {e}."
+            DB.finish_project(project_id, status, answer, key)
+        except Exception:
+            # Details can hold connection strings or file paths: log them, show the user a reference.
+            log.exception("run %s failed", project_id)
+            message = f"The run failed with an internal error. Run id: {project_id}"
+            DB.finish_project(project_id, "failed", message, None)
         finally:
             if sandbox:
                 sandbox.destroy()

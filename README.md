@@ -18,6 +18,8 @@ Type a task in a chat box. The backend starts a throwaway container with no netw
 - **Small, readable agent loop** with four tools: `list_files`, `read_file`, `write_file`, `run_command`.
 - **One file per provider concern**: Neon AI Gateway or plain OpenAI, chosen by environment variables.
 - **Login and isolation**: Neon Auth JWTs verified against the branch JWKS; other users get `404`.
+- **Validated input**: typed settings checked at startup, strict schemas for every tool call, bounded prompt and file sizes.
+- **Bounded resources**: command output and workspace export are capped, files are limited to 100 MB, LLM calls have a timeout and retry limit.
 - **Full step log**, stored in Postgres and optionally streamed live over Neon Realtime.
 - **Downloadable results** as a zip through a short-lived signed URL.
 - **Parallel runs** with a configurable cap, and cleanup of leftover containers after a crash.
@@ -39,6 +41,7 @@ flowchart LR
 ```
 backend/
   main.py            entry point
+  config.py          every setting, typed and validated
   brain/             runs one project start to finish (the only module that wires the others)
   controller/        HTTP routes and JWT verification
   DB/                Postgres tables and object storage
@@ -100,6 +103,8 @@ The AI Gateway needs a Neon plan that includes it, with credits; otherwise every
 | `OPENAI_API_KEY` | LLM through OpenAI when the gateway is unset | unset |
 | `FORGE_MODEL` | Model name | `gpt-oss-120b` (gateway), `gpt-5-mini` (OpenAI) |
 | `FORGE_MAX_PARALLEL` | Sandboxes running at once | `3` |
+| `FORGE_MAX_STEPS` | Model turns per run | `25` |
+| `FORGE_LLM_TIMEOUT`, `FORGE_LLM_RETRIES` | Per-call timeout (seconds) and retries | `120`, `2` |
 | `SANDBOX_IMAGE` | Sandbox image | `forge-sandbox:latest` |
 | `CORS_ORIGINS`, `APP_ORIGIN` | Allowed UI origins | `http://localhost:5173` |
 | `FORGE_DEV_NO_AUTH` | `1` skips login, local only | unset |
@@ -128,13 +133,13 @@ CI runs all of the above plus an end-to-end run against Postgres, an S3 mock and
 
 The **container is the security boundary**. Model-written code runs only inside it, with no network and no capabilities. Paths are confined to `/workspace`, and every database read is filtered by the authenticated user.
 
-Known gaps, all on the roadmap: command output is buffered in the API process before being truncated, the workspace export has no size cap, there are no token or time budgets per run, and no per-user rate limit. A Docker container is also a weaker boundary than a microVM; do not run this for hostile tenants.
+Known gaps, all on the roadmap: there are no token or total-time budgets per run, no per-user rate limit, and no secret redaction. Total disk use of a workspace is not capped (single files are). A Docker container is also a weaker boundary than a microVM; do not run this for hostile tenants.
 
 ## Roadmap
 
 - [x] Single-agent loop, Docker sandbox, step log, downloads, login
 - [x] CI, lockfile, linting, unit tests
-- [ ] Typed config, input validation, sandbox hardening
+- [x] Typed config, input validation, sandbox hardening
 - [ ] Guardrails: secret redaction, tool policy, token and time budgets, rate limits
 - [ ] Multi-agent pipeline: planner, coder, reviewer
 - [ ] Observability: structured logs, OpenTelemetry traces, Prometheus metrics, Grafana

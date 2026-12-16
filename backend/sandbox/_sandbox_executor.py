@@ -7,6 +7,19 @@ import zipfile
 
 WORKDIR = "/workspace"
 MAX_OUTPUT = 8000  # characters sent back to the LLM
+MAX_LISTED = 500  # entries returned by list_files
+MAX_EXPORT = 50 * 1024 * 1024  # bytes of workspace tar we are willing to zip
+
+# Output goes to a file inside the container and only its tail comes back: the API process never buffers
+# it all, and a background process (`server &`) cannot hold the exec stream open.
+_RUN = (
+    'f=$(mktemp); timeout -k 5 "$1" sh -c "$2" >"$f" 2>&1 </dev/null; code=$?; '
+    'tail -c "$3" "$f"; rm -f "$f"; exit $code'
+)
+
+
+class WorkspaceTooLarge(Exception):
+    pass
 
 
 def _truncate(text):
@@ -25,10 +38,14 @@ def safe_path(path):
 
 def exec_cmd(container, cmd, timeout=30):
     # exec_run has no timeout option, so coreutils `timeout` enforces one inside the container
-    result = container.exec_run(["timeout", str(timeout), "sh", "-c", cmd], workdir=WORKDIR)
+    result = container.exec_run(
+        ["sh", "-c", _RUN, "run", str(timeout), cmd, str(MAX_OUTPUT + 1)], workdir=WORKDIR
+    )
     output = (result.output or b"").decode(errors="replace")
     if result.exit_code == 124:
         output += f"\n[killed after {timeout}s]"
+    elif result.exit_code == 137:
+        output += "\n[killed: time or memory limit]"
     return result.exit_code, _truncate(output)
 
 
@@ -47,7 +64,8 @@ def write_file(container, path, content):
 
 
 def read_file(container, path):
-    result = container.exec_run(["cat", "--", safe_path(path)])
+    # `timeout` covers a symlink to something endless such as /dev/zero
+    result = container.exec_run(["timeout", "10", "tail", "-c", str(MAX_OUTPUT + 1), "--", safe_path(path)])
     text = (result.output or b"").decode(errors="replace")
     if result.exit_code != 0:
         raise FileNotFoundError(text.strip() or path)
@@ -56,7 +74,8 @@ def read_file(container, path):
 
 def list_files(container, path="."):
     full = safe_path(path)
-    result = container.exec_run(["find", full, "-maxdepth", "3", "-not", "-path", "*/.*"])
+    find = 'find "$1" -maxdepth 3 -not -path "*/.*" | head -n "$2"'
+    result = container.exec_run(["timeout", "10", "sh", "-c", find, "find", full, str(MAX_LISTED)])
     lines = (result.output or b"").decode(errors="replace").splitlines()
     rel = [posixpath.relpath(line, WORKDIR) for line in lines if line != WORKDIR]
     return "\n".join(sorted(rel)) or "(empty)"
@@ -65,7 +84,13 @@ def list_files(container, path="."):
 def export_zip(container):
     """get_archive returns a tar stream; convert it so callers only ever see a zip."""
     stream, _ = container.get_archive(WORKDIR)
-    tar_bytes = b"".join(stream)
+    chunks, size = [], 0
+    for chunk in stream:
+        size += len(chunk)
+        if size > MAX_EXPORT:
+            raise WorkspaceTooLarge(f"the workspace is larger than {MAX_EXPORT // (1024 * 1024)} MB")
+        chunks.append(chunk)
+    tar_bytes = b"".join(chunks)
     out = io.BytesIO()
     with tarfile.open(fileobj=io.BytesIO(tar_bytes)) as tar, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
         for member in tar.getmembers():

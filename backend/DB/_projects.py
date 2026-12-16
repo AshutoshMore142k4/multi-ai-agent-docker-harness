@@ -1,9 +1,10 @@
 """Postgres tables: one row per project (a prompt + its run), one row per agent step."""
-import os
 from contextlib import contextmanager
 
 import psycopg
 from psycopg.rows import dict_row
+
+from config import get_settings
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS projects (
@@ -33,8 +34,13 @@ CREATE INDEX IF NOT EXISTS projects_user_idx ON projects (user_id, created_at DE
 @contextmanager
 def _db():
     # One short connection per call keeps it simple. DATABASE_URL is Neon's pooled URL.
-    with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True, row_factory=dict_row) as conn:
+    with psycopg.connect(str(get_settings().database_url), autocommit=True, row_factory=dict_row) as conn:
         yield conn
+
+
+def _text(value):
+    """Postgres rejects NUL bytes and lone surrogates; model and command output can contain both."""
+    return value.encode("utf-8", "replace").decode("utf-8").replace("\x00", "")
 
 
 def init_schema():
@@ -45,7 +51,7 @@ def init_schema():
 def create_project(user_id, prompt):
     with _db() as db:
         row = db.execute(
-            "INSERT INTO projects (user_id, prompt) VALUES (%s, %s) RETURNING id", (user_id, prompt)
+            "INSERT INTO projects (user_id, prompt) VALUES (%s, %s) RETURNING id", (user_id, _text(prompt))
         ).fetchone()
     return str(row["id"])
 
@@ -59,7 +65,7 @@ def save_step(project_id, n, tool, args, result):
     with _db() as db:
         db.execute(
             "INSERT INTO steps (project_id, n, tool, args, result) VALUES (%s, %s, %s, %s, %s)",
-            (project_id, n, tool, args, result),
+            (project_id, n, _text(tool), _text(args), _text(result)),
         )
 
 
@@ -67,7 +73,7 @@ def finish_project(project_id, status, answer, zip_key):
     with _db() as db:
         db.execute(
             "UPDATE projects SET status = %s, answer = %s, zip_key = %s, updated_at = now() WHERE id = %s",
-            (status, answer, zip_key, project_id),
+            (status, _text(answer), zip_key, project_id),
         )
 
 

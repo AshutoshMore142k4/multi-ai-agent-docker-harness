@@ -1,5 +1,7 @@
 from types import SimpleNamespace
 
+import pytest
+
 from harness import _agent_loop
 
 
@@ -27,4 +29,5 @@ def test_loop_runs_tools_then_returns_the_answer(monkeypatch):
 def test_loop_stops_at_the_step_limit(monkeypatch):
     again = SimpleNamespace(content=None, tool_calls=[_call("list_files", "{}")])
     monkeypatch.setattr(_agent_loop, "chat", lambda messages, tools: again)
-    assert "step limit" in _agent_loop.run_agent("task", FakeSandbox(), max_steps=2)
+    with pytest.raises(_agent_loop.StepLimitReached):
+        _agent_loop.run_agent("task", FakeSandbox(), max_steps=2)

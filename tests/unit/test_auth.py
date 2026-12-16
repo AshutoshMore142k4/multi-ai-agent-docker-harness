@@ -6,6 +6,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi import HTTPException
 
+from config import get_settings
 from controller import _auth
 
 KEY = Ed25519PrivateKey.generate()
@@ -25,7 +26,7 @@ def token(**claims):
 
 
 def test_jwks_url_is_derived_from_the_base_url(neon_auth):
-    assert _auth._jwks_url() == "https://auth.example.test/neondb/auth/.well-known/jwks.json"
+    assert get_settings().jwks_url == "https://auth.example.test/neondb/auth/.well-known/jwks.json"
 
 
 def test_valid_token_returns_the_user(neon_auth):
@@ -53,4 +54,5 @@ def test_without_auth_config_requests_fail_closed(monkeypatch):
         _auth.current_user(None)
     assert e.value.status_code == 500
     monkeypatch.setenv("FORGE_DEV_NO_AUTH", "1")
+    get_settings.cache_clear()
     assert _auth.current_user(None) == "dev-user"

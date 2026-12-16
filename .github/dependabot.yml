@@ -14,3 +14,7 @@ updates:
   - package-ecosystem: docker
     directory: /backend
     schedule: { interval: weekly }
+    ignore:
+      # the sandbox's Python version is a product decision, not a routine bump
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]

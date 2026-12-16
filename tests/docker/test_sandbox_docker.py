@@ -1,10 +1,11 @@
 """Real containers. Run with: uv run pytest -m docker"""
 import io
+import time
 import zipfile
 
 import pytest
 
-from sandbox import Sandbox
+from sandbox import Sandbox, WorkspaceTooLarge
 
 pytestmark = pytest.mark.docker
 
@@ -34,3 +35,20 @@ def test_no_network_and_not_root(box):
 def test_commands_are_killed_at_the_timeout(box):
     code, output = box.exec("sleep 10", timeout=1)
     assert code == 124 and "killed" in output
+
+
+def test_output_is_capped(box):
+    code, output = box.exec("yes | head -c 5000000")
+    assert code == 0 and len(output) < 9000 and "truncated" in output
+
+
+def test_background_processes_do_not_block_the_call(box):
+    start = time.monotonic()
+    assert box.exec("sleep 60 & echo started") == (0, "started\n")
+    assert time.monotonic() - start < 15
+
+
+def test_huge_workspace_is_not_exported(box):
+    box.exec("for i in 1 2; do head -c 40000000 /dev/zero > big$i; done")
+    with pytest.raises(WorkspaceTooLarge):
+        box.export_zip()
