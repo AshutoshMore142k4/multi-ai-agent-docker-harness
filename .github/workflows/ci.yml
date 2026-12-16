@@ -61,16 +61,19 @@ jobs:
           uv run python tests/e2e.py http://127.0.0.1:8000 http://127.0.0.1:5002
       - name: Traces reached Jaeger
         run: |
+          for path in /api/services "/api/traces?service=forge&limit=1" /api/v3/services "/api/v3/operations?service=forge"; do
+            echo "== $path"; curl -s -w ' [HTTP %{http_code}]' "http://localhost:16686$path" | head -c 600; echo
+          done
           for i in $(seq 20); do
-            traces=$(curl -s "http://localhost:16686/api/traces?service=forge&limit=20")
+            names=$(curl -s "http://localhost:16686/api/v3/operations?service=forge")
             found=0
-            for name in '"run"' '"agent planner"' '"agent coder"' '"agent reviewer"' '"execute_tool run_command"'; do
-              echo "$traces" | grep -q "\"operationName\":$name" && found=$((found+1))
+            for name in run "agent planner" "agent coder" "agent reviewer" "execute_tool run_command"; do
+              echo "$names" | grep -q "\"name\":\"$name\"" && found=$((found+1))
             done
             [ "$found" = 5 ] && exit 0
             sleep 2
           done
-          echo "$traces" | head -c 3000; exit 1
+          echo "$names"; exit 1
       - if: failure()
         run: tail -n 80 api.log mock.log moto.log
 
