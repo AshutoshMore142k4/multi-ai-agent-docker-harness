@@ -39,5 +39,5 @@ def current_user(authorization: str | None = Header(default=None)) -> str:
             options={"verify_aud": False, "verify_iss": issuer is not None},
         )
     except jwt.PyJWTError as e:
-        raise HTTPException(401, f"invalid token: {e}")
+        raise HTTPException(401, f"invalid token: {e}") from e
     return claims["sub"]

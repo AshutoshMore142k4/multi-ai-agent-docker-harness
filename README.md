@@ -2,6 +2,7 @@
 
 **A self-hosted AI coding agent that writes and runs code inside a locked-down Docker sandbox.**
 
+[![CI](https://github.com/AshutoshMore142k4/multi-ai-agent-docker-harness/actions/workflows/ci.yml/badge.svg)](https://github.com/AshutoshMore142k4/multi-ai-agent-docker-harness/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![Python 3.12](https://img.shields.io/badge/python-3.12-blue)
 ![Node 20+](https://img.shields.io/badge/node-20%2B-green)
@@ -53,7 +54,7 @@ tests/               local stand-ins and an end-to-end script
 
 ## Quickstart
 
-**Requirements:** Python 3.12, Node 20+, Docker, and a [Neon](https://neon.com) project (or your own Postgres and S3-compatible storage).
+**Requirements:** Python 3.12, [uv](https://docs.astral.sh/uv/), Node 20+, Docker, and a [Neon](https://neon.com) project (or your own Postgres and S3-compatible storage).
 
 ```bash
 git clone https://github.com/AshutoshMore142k4/multi-ai-agent-docker-harness.git
@@ -61,10 +62,10 @@ cd multi-ai-agent-docker-harness
 cp .env.example .env        # fill in the values
 
 docker build -t forge-sandbox:latest -f backend/sandbox.Dockerfile backend
-pip install -r backend/requirements.txt
+uv sync
 npm install
 
-cd backend && uvicorn main:app --port 8000     # terminal 1
+cd backend && uv run uvicorn main:app --port 8000   # terminal 1
 npm run dev                                    # terminal 2, open http://localhost:5173
 ```
 
@@ -115,13 +116,13 @@ The AI Gateway needs a Neon plan that includes it, with credits; otherwise every
 
 ## Testing
 
-`tests/mock_neon.py` fakes the AI Gateway (a scripted agent run) and Neon Auth, so the end-to-end script needs no Neon account. It does need Docker, a local Postgres and an S3 mock (`moto_server -p 5001`):
-
 ```bash
-(cd tests && uvicorn mock_neon:app --port 5002 &)
-(set -a; . tests/local.env; set +a; cd backend && uvicorn main:app --port 8000 &)
-python tests/e2e.py http://127.0.0.1:8000 http://127.0.0.1:5002
+uv run ruff check . && uv run mypy    # lint and types
+uv run pytest                         # unit tests, no services needed
+uv run pytest -m docker               # real containers (needs the sandbox image)
 ```
+
+CI runs all of the above plus an end-to-end run against Postgres, an S3 mock and `tests/mock_neon.py` (a scripted model and fake login), a frontend build, a secret scan and CodeQL. The scripted model tests the plumbing only; it says nothing about model quality.
 
 ## Security model
 
@@ -132,7 +133,7 @@ Known gaps, all on the roadmap: command output is buffered in the API process be
 ## Roadmap
 
 - [x] Single-agent loop, Docker sandbox, step log, downloads, login
-- [ ] CI, lockfile, linting, unit tests
+- [x] CI, lockfile, linting, unit tests
 - [ ] Typed config, input validation, sandbox hardening
 - [ ] Guardrails: secret redaction, tool policy, token and time budgets, rate limits
 - [ ] Multi-agent pipeline: planner, coder, reviewer

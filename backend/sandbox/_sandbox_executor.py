@@ -71,5 +71,7 @@ def export_zip(container):
         for member in tar.getmembers():
             if member.isfile():
                 name = member.name.split("/", 1)[1] if "/" in member.name else member.name
-                zf.writestr(name, tar.extractfile(member).read())
+                source = tar.extractfile(member)
+                assert source  # always set for a regular file
+                zf.writestr(name, source.read())
     return out.getvalue()

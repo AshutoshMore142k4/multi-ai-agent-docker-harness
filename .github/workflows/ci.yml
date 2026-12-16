@@ -1,0 +1,76 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    name: Lint, types, unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with: { enable-cache: true, python-version: "3.12" }
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run mypy
+      - run: uv run pytest
+
+  sandbox-e2e:
+    name: Docker sandbox and end-to-end
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: forge
+          POSTGRES_DB: neondb
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5433:5432"]
+        options: --health-cmd "pg_isready -U forge -d neondb" --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with: { enable-cache: true, python-version: "3.12" }
+      - run: uv sync --locked
+      - run: docker build -t forge-sandbox:latest -f backend/sandbox.Dockerfile backend
+      - run: uv run pytest -m docker
+      - name: End-to-end against local stand-ins
+        run: |
+          uv run moto_server -p 5001 > moto.log 2>&1 &
+          (cd tests && uv run uvicorn mock_neon:app --port 5002 > ../mock.log 2>&1) &
+          set -a; . tests/local.env; set +a
+          uv run python -c "import boto3; boto3.client('s3').create_bucket(Bucket='workspaces')" ||
+            { sleep 3; uv run python -c "import boto3; boto3.client('s3').create_bucket(Bucket='workspaces')"; }
+          (cd backend && uv run uvicorn main:app --port 8000 > ../api.log 2>&1) &
+          timeout 60 sh -c 'until curl -sf http://127.0.0.1:8000/health; do sleep 1; done'
+          uv run python tests/e2e.py http://127.0.0.1:8000 http://127.0.0.1:5002
+      - if: failure()
+        run: tail -n 80 api.log mock.log moto.log
+
+  web:
+    name: Frontend and function build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run build
+      - run: npm run check:neon
+
+  secrets:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1 git /repo --redact --verbose
