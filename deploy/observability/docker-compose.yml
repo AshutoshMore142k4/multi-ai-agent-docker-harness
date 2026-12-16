@@ -1,0 +1,29 @@
+# Prometheus, Jaeger and Grafana for a locally running Forge API. Everything listens on 127.0.0.1 only.
+#   docker compose -f deploy/observability/docker-compose.yml up -d
+#   then start the API with OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
+name: forge-observability
+
+services:
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./alerts.yml:/etc/prometheus/alerts.yml:ro
+    ports: ["127.0.0.1:9090:9090"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0
+    environment:
+      JAEGER_LISTEN_HOST: 0.0.0.0
+    ports: ["127.0.0.1:16686:16686", "127.0.0.1:4318:4318"]
+
+  grafana:
+    image: grafana/grafana:13.4.0
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["127.0.0.1:3000:3000"]

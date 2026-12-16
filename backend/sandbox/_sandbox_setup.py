@@ -32,6 +32,10 @@ def create_container():
     )
 
 
+def ping():
+    _client().ping()
+
+
 def destroy_container(container):
     try:
         container.remove(force=True)

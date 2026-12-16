@@ -17,8 +17,10 @@ import DB  # noqa: E402
 import sandbox  # noqa: E402
 from config import get_settings  # noqa: E402
 from controller import router  # noqa: E402
+from observability import install_http, setup_logging, setup_tracing  # noqa: E402
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+setup_logging(get_settings().forge_log_level)
+setup_tracing(export=bool(get_settings().otel_exporter_otlp_endpoint))
 log = logging.getLogger("forge")
 
 
@@ -43,4 +45,5 @@ app.add_middleware(
     allow_methods=["GET", "POST"],
     allow_headers=["Authorization", "Content-Type"],
 )
+install_http(app)
 app.include_router(router)

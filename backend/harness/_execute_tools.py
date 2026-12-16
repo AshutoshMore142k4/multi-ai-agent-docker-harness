@@ -5,6 +5,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from guardrails import check_command
+from observability import metrics
 
 from ._tools import MODELS
 
@@ -29,6 +30,7 @@ def execute(sandbox, name, raw_args, seconds_left: float = 30):
         refused = check_command(args.command)
         if refused:
             log.warning("guardrail refused a command: %s", refused)
+            metrics.BLOCKED.labels("command_policy").inc()
             return f"error: command refused by policy: {refused}"
         code, output = sandbox.exec(args.command, timeout=max(1, min(30, int(seconds_left))))
         return f"exit code {code}\n{output}"

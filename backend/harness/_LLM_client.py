@@ -8,6 +8,7 @@ from functools import lru_cache
 from openai import OpenAI
 
 from config import get_settings
+from observability import metrics, span
 
 
 @lru_cache(maxsize=1)
@@ -34,11 +35,23 @@ def _as_text(content):
 
 def chat(messages, tools=None, model=None):
     """One LLM call. Returns the assistant message (.content, .tool_calls) and the tokens it cost."""
-    request = {"model": model or get_settings().model, "messages": messages}
+    model = model or get_settings().model
+    request = {"model": model, "messages": messages}
     if tools:
         request["tools"] = tools
-    response = _client().chat.completions.create(**request)
+    attributes = {"gen_ai.operation.name": "chat", "gen_ai.request.model": model}
+    with span(f"chat {model}", attributes) as current, metrics.LLM_SECONDS.labels(model).time():
+        try:
+            response = _client().chat.completions.create(**request)
+        except Exception as e:
+            metrics.LLM_ERRORS.labels(model, type(e).__name__).inc()
+            raise
+        usage = response.usage
+        if usage:
+            current.set_attribute("gen_ai.usage.input_tokens", usage.prompt_tokens)
+            current.set_attribute("gen_ai.usage.output_tokens", usage.completion_tokens)
+            metrics.LLM_TOKENS.labels(model, "input").inc(usage.prompt_tokens)
+            metrics.LLM_TOKENS.labels(model, "output").inc(usage.completion_tokens)
     message = response.choices[0].message
     message.content = _as_text(message.content)
-    usage = response.usage
     return message, usage.total_tokens if usage else 0

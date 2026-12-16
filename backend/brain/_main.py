@@ -2,12 +2,17 @@
 import itertools
 import logging
 import threading
+import time
 from functools import lru_cache
 
+import structlog
+
 import DB
+import sandbox as sandboxes
 from config import get_settings
 from guardrails import BudgetExceeded, Cancelled, RunBudget
 from harness import Limits, StepLimitReached, run_pipeline
+from observability import metrics, span
 from sandbox import Sandbox, WorkspaceTooLarge
 
 log = logging.getLogger(__name__)
@@ -33,10 +38,11 @@ def start_project(user_id, prompt):
 
 def cancel_project(user_id, project_id):
     """True if the run will stop, False if it already finished, None if it is not this user's."""
-    if not DB.get_project(user_id, project_id):
+    project = DB.get_project(user_id, project_id)
+    if not project:
         return None
     event = _cancels.get(project_id)
-    if not event:
+    if not event or project["status"] not in ("queued", "running"):
         return False
     event.set()  # honoured before the next model call or tool call
     return True
@@ -54,7 +60,35 @@ def _run(project_id, prompt):
         _cancels.pop(project_id, None)
 
 
+def readiness():
+    checks = {}
+    for name, ping in (("database", DB.ping), ("docker", sandboxes.ping)):
+        try:
+            ping()
+            checks[name] = True
+        except Exception:
+            log.warning("readiness check failed: %s", name, exc_info=True)
+            checks[name] = False
+    return checks
+
+
 def _execute(project_id, prompt, cancel):
+    # a new thread starts with an empty context: bind the run id so every log line carries it
+    structlog.contextvars.bind_contextvars(run_id=project_id)
+    started, status = time.monotonic(), "failed"
+    try:
+        with span("run", {"forge.run_id": project_id}) as current:
+            context = current.get_span_context()
+            trace_id = format(context.trace_id, "032x") if context.is_valid else None
+            status = _work(project_id, prompt, cancel, trace_id)
+    finally:
+        metrics.RUNS.labels(status).inc()
+        metrics.RUN_SECONDS.observe(time.monotonic() - started)
+        log.info("run finished with status %s", status)
+        structlog.contextvars.unbind_contextvars("run_id")
+
+
+def _work(project_id, prompt, cancel, trace_id):
     settings = get_settings()
     sandbox = None
     budget = RunBudget(settings.forge_max_tokens, settings.forge_max_seconds, cancel)
@@ -64,8 +98,9 @@ def _execute(project_id, prompt, cancel):
         DB.save_step(project_id, next(numbers), agent, tool, args, result)
 
     try:
-        DB.set_status(project_id, "running")
+        DB.set_status(project_id, "running", trace_id)
         sandbox = Sandbox.create()
+        metrics.ACTIVE_SANDBOXES.inc()
         revisions, verdict = 0, None
         try:
             done = run_pipeline(
@@ -85,14 +120,17 @@ def _execute(project_id, prompt, cancel):
         except WorkspaceTooLarge as e:
             key, answer = None, f"{answer}\n\nFiles were not saved: {e}."
         DB.finish_project(project_id, status, answer, key, budget.tokens, revisions, verdict)
+        return status
     except Exception:
         # Details can hold connection strings or file paths: log them, show the user a reference.
         log.exception("run %s failed", project_id)
         message = f"The run failed with an internal error. Run id: {project_id}"
         DB.finish_project(project_id, "failed", message, None, budget.tokens)
+        return "failed"
     finally:
         if sandbox:
             sandbox.destroy()
+            metrics.ACTIVE_SANDBOXES.dec()
 
 
 def get_project(user_id, project_id):

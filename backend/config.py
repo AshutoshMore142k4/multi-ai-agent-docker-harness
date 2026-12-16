@@ -9,6 +9,8 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_ignore_empty=True, extra="ignore")
 
     database_url: str | None = None
+    forge_log_level: str = "INFO"
+    otel_exporter_otlp_endpoint: str | None = None  # unset = traces are not exported
 
     neon_auth_base_url: str | None = None
     neon_auth_jwks_url: str | None = None

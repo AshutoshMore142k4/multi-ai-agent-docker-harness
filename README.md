@@ -10,7 +10,7 @@
 
 Type a task in a chat box. The backend starts a throwaway container with no network. A planner turns the task into steps and acceptance checks, a coder writes and runs the code, and a reviewer verifies it and can send it back. Every step is saved to Postgres, the workspace is zipped to object storage, and the container is destroyed.
 
-> **Project status: early.** The agent pipeline, sandbox and guardrails below are implemented. Observability and evals are being built in the open, part by part; the [roadmap](#roadmap) shows what is done. Do not expose this to untrusted users yet.
+> **Project status: early.** The agent pipeline, sandbox, guardrails and observability below are implemented. Evals are being built in the open, part by part; the [roadmap](#roadmap) shows what is done. Do not expose this to untrusted users yet.
 
 ## Screenshots
 
@@ -42,6 +42,7 @@ Type a task in a chat box. The backend starts a throwaway container with no netw
 - **Bounded resources**: command output and workspace export are capped, files are limited to 100 MB, LLM calls have a timeout and retry limit.
 - **Guardrails**: credentials are rejected in prompts and redacted from everything saved or sent back to the model, obviously destructive commands are refused, tool output is marked as untrusted data.
 - **Budgets and limits**: tokens, steps and wall clock per run; concurrent and hourly runs per user.
+- **Observability**: JSON logs with request, run and trace ids, OpenTelemetry traces, Prometheus metrics, and a ready-made Grafana dashboard with alerts.
 - **Full step log**, stored in Postgres and optionally streamed live over Neon Realtime.
 - **Downloadable results** as a zip through a short-lived signed URL.
 - **Parallel runs** with a configurable cap, and cleanup of leftover containers after a crash.
@@ -92,10 +93,12 @@ backend/
   harness/           orchestrator, roles, tool loop, LLM client, tool schemas
   sandbox/           container limits, exec, file transfer, cleanup
   guardrails/        secret redaction, command policy, budgets
+  observability/     JSON logs, traces, metrics
   sandbox.Dockerfile image every run starts from
 frontend/            Vite + React UI
 functions/live/      Neon Function that seals the realtime step-log query
-tests/               local stand-ins and an end-to-end script
+tests/               unit, container and end-to-end tests, local stand-ins
+deploy/observability Prometheus, Jaeger and Grafana
 ```
 
 **Module rule:** files starting with `_` are private to their folder. Other folders import only from that folder's `__init__.py`, so the sandbox or the LLM provider can be replaced without touching the rest.
@@ -157,17 +160,38 @@ The AI Gateway needs a Neon plan that includes it, with credits; otherwise every
 | `SANDBOX_IMAGE` | Sandbox image | `forge-sandbox:latest` |
 | `CORS_ORIGINS`, `APP_ORIGIN` | Allowed UI origins | `http://localhost:5173` |
 | `FORGE_DEV_NO_AUTH` | `1` skips login, local only | unset |
+| `FORGE_LOG_LEVEL` | Log level | `INFO` |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | Where to send traces, e.g. `http://localhost:4318` | unset |
 
 ## API
 
 | Method | Path | Description |
 | --- | --- | --- |
-| `GET` | `/health` | Liveness check |
+| `GET` | `/health` | Is the process alive |
+| `GET` | `/ready` | Are the database and Docker reachable (`503` if not) |
+| `GET` | `/metrics` | Prometheus metrics (no login: keep it private) |
 | `POST` | `/projects` | Start a run: `{"prompt": "..."}` |
 | `GET` | `/projects` | Your recent runs |
 | `GET` | `/projects/{id}` | Status, steps, tokens and answer |
 | `POST` | `/projects/{id}/cancel` | Stop before the next model or tool call |
 | `GET` | `/projects/{id}/download` | Signed URL for the workspace zip |
+
+## Observability
+
+```bash
+docker compose -f deploy/observability/docker-compose.yml up -d
+OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 uv run uvicorn main:app --port 8000 --host 0.0.0.0   # from backend/
+```
+
+| Tool | URL | Shows |
+| --- | --- | --- |
+| Grafana | http://localhost:3000 | Runs by status, duration, tokens, model latency and errors, tool calls, guardrail blocks |
+| Jaeger | http://localhost:16686 | One trace per run: `run` → `agent planner / coder / reviewer` → `chat <model>` and `execute_tool <name>` |
+| Prometheus | http://localhost:9090 | Raw metrics and the alert rules in `deploy/observability/alerts.yml` |
+
+`--host 0.0.0.0` lets the Prometheus container scrape the API on Linux; only do this behind a firewall.
+
+Logs are one JSON object per line. Each request gets an `X-Request-ID`, each run line carries its `run_id` and `trace_id`, and a run's `trace_id` is returned by the API so you can jump from a run to its trace. Prompts, file contents and command output are never put in logs or traces.
 
 ## Testing
 
@@ -201,7 +225,7 @@ Database migrations in `backend/DB/migrations/` are applied at startup. Runs liv
 - [x] Typed config, input validation, sandbox hardening
 - [x] Guardrails: secret redaction, tool policy, token and time budgets, rate limits
 - [x] Multi-agent pipeline: planner, coder, reviewer
-- [ ] Observability: structured logs, OpenTelemetry traces, Prometheus metrics, Grafana
+- [x] Observability: structured logs, OpenTelemetry traces, Prometheus metrics, Grafana
 - [ ] Evals with hidden tests and published results
 - [ ] Docker Compose, operations docs, contributor guide
 

@@ -1,6 +1,6 @@
 """Public interface of the sandbox module. Swap Docker for E2B by rewriting the private files only."""
 from ._sandbox_executor import WorkspaceTooLarge, exec_cmd, export_zip, list_files, read_file, write_file
-from ._sandbox_setup import cleanup_leftovers, create_container, destroy_container
+from ._sandbox_setup import cleanup_leftovers, create_container, destroy_container, ping
 
 
 class Sandbox:
@@ -30,4 +30,4 @@ class Sandbox:
         destroy_container(self._c)
 
 
-__all__ = ["Sandbox", "WorkspaceTooLarge", "cleanup_leftovers"]
+__all__ = ["Sandbox", "WorkspaceTooLarge", "cleanup_leftovers", "ping"]

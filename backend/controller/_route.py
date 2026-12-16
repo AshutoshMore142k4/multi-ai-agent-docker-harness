@@ -1,11 +1,12 @@
 """HTTP only: parse the request, call brain, shape the response. No Docker, no SQL here."""
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field, field_validator
 
 import brain
 from guardrails import find_secret
+from observability import metrics
 
 from ._auth import current_user
 
@@ -25,13 +26,22 @@ class NewProject(BaseModel):
             raise ValueError("prompt contains control characters")
         found = find_secret(value)
         if found:
+            metrics.BLOCKED.labels("secret_in_prompt").inc()
             raise ValueError(f"prompt looks like it contains a credential ({found}); remove it")
         return value
 
 
-@router.get("/health")
+@router.get("/health")  # is the process alive
 def health():
     return {"ok": True}
+
+
+@router.get("/ready")  # can it do work
+def ready(response: Response):
+    checks = brain.readiness()
+    if not all(checks.values()):
+        response.status_code = 503
+    return checks
 
 
 @router.post("/projects")  # slice A: run a task
@@ -39,6 +49,7 @@ def create_project(body: NewProject, user: str = Depends(current_user)):
     try:
         return {"id": brain.start_project(user, body.prompt)}
     except brain.RateLimited as e:
+        metrics.BLOCKED.labels("rate_limit").inc()
         raise HTTPException(429, str(e)) from e
 
 

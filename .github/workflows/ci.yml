@@ -36,6 +36,11 @@ jobs:
           POSTGRES_HOST_AUTH_METHOD: trust
         ports: ["5433:5432"]
         options: --health-cmd "pg_isready -U forge -d neondb" --health-interval 5s --health-retries 10
+      jaeger:
+        image: jaegertracing/jaeger:2.23.0
+        env:
+          JAEGER_LISTEN_HOST: 0.0.0.0
+        ports: ["4318:4318", "16686:16686"]
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
@@ -48,13 +53,41 @@ jobs:
           uv run moto_server -p 5001 > moto.log 2>&1 &
           (cd tests && uv run uvicorn mock_neon:app --port 5002 > ../mock.log 2>&1) &
           set -a; . tests/local.env; set +a
+          export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
           uv run python -c "import boto3; boto3.client('s3').create_bucket(Bucket='workspaces')" ||
             { sleep 3; uv run python -c "import boto3; boto3.client('s3').create_bucket(Bucket='workspaces')"; }
           (cd backend && uv run uvicorn main:app --port 8000 > ../api.log 2>&1) &
           timeout 60 sh -c 'until curl -sf http://127.0.0.1:8000/health; do sleep 1; done'
           uv run python tests/e2e.py http://127.0.0.1:8000 http://127.0.0.1:5002
+      - name: Traces reached Jaeger
+        run: |
+          for i in $(seq 20); do
+            traces=$(curl -s "http://localhost:16686/api/traces?service=forge&limit=20")
+            found=0
+            for name in '"run"' '"agent planner"' '"agent coder"' '"agent reviewer"' '"execute_tool run_command"'; do
+              echo "$traces" | grep -q "\"operationName\":$name" && found=$((found+1))
+            done
+            [ "$found" = 5 ] && exit 0
+            sleep 2
+          done
+          echo "$traces" | head -c 3000; exit 1
       - if: failure()
         run: tail -n 80 api.log mock.log moto.log
+
+  observability:
+    name: Prometheus and Grafana stack
+    runs-on: ubuntu-latest
+    env:
+      COMPOSE_FILE: deploy/observability/docker-compose.yml
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker compose up -d
+      - run: timeout 120 sh -c 'until curl -sf localhost:3000/api/health && curl -sf localhost:9090/-/ready && curl -sf localhost:16686 >/dev/null; do sleep 2; done'
+      - run: docker compose exec -T prometheus promtool check config /etc/prometheus/prometheus.yml
+      - run: curl -sf localhost:9090/api/v1/rules | grep -q ForgeRunFailureRate
+      - run: timeout 60 sh -c 'until curl -sf localhost:3000/api/dashboards/uid/forge | grep -q "Guardrail blocks"; do sleep 2; done'
+      - if: failure()
+        run: docker compose logs --tail 60
 
   web:
     name: Frontend and function build

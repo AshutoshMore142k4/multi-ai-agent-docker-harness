@@ -3,6 +3,7 @@ import logging
 from dataclasses import dataclass
 
 from guardrails import RunBudget, redact, wrap_tool_output
+from observability import span
 
 from ._agent_loop import StepLimitReached, run_tools
 from ._LLM_client import chat
@@ -51,10 +52,11 @@ def _reply_as(schema, messages, first, budget, model):
 
 def _plan(task, budget, model):
     messages = [{"role": "system", "content": PLANNER.prompt}, {"role": "user", "content": task}]
-    budget.check()
-    reply, tokens = chat(messages, None, model)
-    budget.add_tokens(tokens)
-    plan = _reply_as(Plan, messages, reply.content, budget, model)
+    with span("agent planner", {"gen_ai.agent.name": "planner"}):
+        budget.check()
+        reply, tokens = chat(messages, None, model)
+        budget.add_tokens(tokens)
+        plan = _reply_as(Plan, messages, reply.content, budget, model)
     # a bad plan should not sink the run: the task itself is still a plan
     return plan or Plan(steps=[task[:500]], acceptance_checks=["The task as written is satisfied."])
 

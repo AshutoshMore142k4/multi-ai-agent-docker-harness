@@ -68,7 +68,8 @@ def test_a_run_cancelled_while_queued_never_starts(finished, monkeypatch):
 
 
 def test_cancel_is_owner_only(monkeypatch):
-    monkeypatch.setattr(_main.DB, "get_project", lambda user, pid: {"id": pid} if user == "alice" else None)
+    status = {"p5": "running", "finished": "done"}
+    monkeypatch.setattr(_main.DB, "get_project", lambda user, pid: {"status": status[pid]} if user == "alice" else None)
     event = threading.Event()
     monkeypatch.setitem(_main._cancels, "p5", event)
     assert _main.cancel_project("bob", "p5") is None and not event.is_set()

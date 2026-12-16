@@ -31,9 +31,17 @@ def create_project(user_id, prompt, max_active, max_per_hour):
     return str(row["id"])
 
 
-def set_status(project_id, status):
+def ping():
     with _db() as db:
-        db.execute("UPDATE projects SET status = %s, updated_at = now() WHERE id = %s", (status, project_id))
+        db.execute("SELECT 1")
+
+
+def set_status(project_id, status, trace_id=None):
+    with _db() as db:
+        db.execute(
+            "UPDATE projects SET status = %s, trace_id = COALESCE(%s, trace_id), updated_at = now() WHERE id = %s",
+            (status, trace_id, project_id),
+        )
 
 
 def save_step(project_id, n, agent, tool, args, result):
@@ -57,7 +65,8 @@ def get_project(user_id, project_id):
     """Returns the project and its steps, or None if it doesn't exist or isn't this user's."""
     with _db() as db:
         project = db.execute(
-            "SELECT id::text, prompt, status, answer, zip_key, tokens, revisions, verdict, created_at FROM projects "
+            "SELECT id::text, prompt, status, answer, zip_key, tokens, revisions, verdict, trace_id, created_at "
+            "FROM projects "
             "WHERE id = %s AND user_id = %s",
             (project_id, user_id),
         ).fetchone()
