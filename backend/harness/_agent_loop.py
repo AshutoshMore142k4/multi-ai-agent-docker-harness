@@ -1,0 +1,35 @@
+"""The whole agent: an LLM call inside a for loop."""
+from ._execute_tools import execute
+from ._LLM_client import chat
+from ._tools import TOOLS
+
+SYSTEM_PROMPT = (
+    "You are a coding agent. You work in /workspace inside a Linux sandbox with Python 3 "
+    "and no internet. Use the tools to write files and run commands. Run your code to check it works. "
+    "When the task is done, reply with a short summary and call no more tools."
+)
+
+
+def run_agent(task, sandbox, on_step=lambda *a: None, max_steps=25):
+    messages = [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": task}]
+    step = 0
+    for _ in range(max_steps):
+        reply = chat(messages, TOOLS)
+        calls = reply.tool_calls or []
+        if not calls:  # the model stopped asking for tools: done
+            return reply.content or "(no summary)"
+        messages.append({
+            "role": "assistant",
+            "content": reply.content,
+            "tool_calls": [
+                {"id": c.id, "type": "function",
+                 "function": {"name": c.function.name, "arguments": c.function.arguments}}
+                for c in calls
+            ],
+        })
+        for call in calls:
+            result = execute(sandbox, call.function.name, call.function.arguments)
+            step += 1
+            on_step(step, call.function.name, call.function.arguments, result)
+            messages.append({"role": "tool", "tool_call_id": call.id, "content": result})
+    return f"Stopped: hit the {max_steps}-step limit."

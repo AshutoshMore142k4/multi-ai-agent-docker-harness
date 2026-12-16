@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.venv/
+.env
+.env.*
+!.env.example
+.neon
+__pycache__/
+*.pyc
+neon.forge.ts

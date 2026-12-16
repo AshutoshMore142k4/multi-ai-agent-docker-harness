@@ -1,0 +1,105 @@
+"""Postgres tables: one row per project (a prompt + its run), one row per agent step."""
+import os
+from contextlib import contextmanager
+
+import psycopg
+from psycopg.rows import dict_row
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS projects (
+    id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id     text NOT NULL,
+    prompt      text NOT NULL,
+    status      text NOT NULL DEFAULT 'queued',   -- queued | running | done | failed
+    answer      text,
+    zip_key     text,
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    updated_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS steps (
+    id          bigserial PRIMARY KEY,
+    project_id  uuid NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    n           int NOT NULL,
+    tool        text NOT NULL,
+    args        text NOT NULL,
+    result      text NOT NULL,
+    created_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS steps_project_idx ON steps (project_id, n);
+CREATE INDEX IF NOT EXISTS projects_user_idx ON projects (user_id, created_at DESC);
+"""
+
+
+@contextmanager
+def _db():
+    # One short connection per call keeps it simple. DATABASE_URL is Neon's pooled URL.
+    with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True, row_factory=dict_row) as conn:
+        yield conn
+
+
+def init_schema():
+    with _db() as db:
+        db.execute(SCHEMA)
+
+
+def create_project(user_id, prompt):
+    with _db() as db:
+        row = db.execute(
+            "INSERT INTO projects (user_id, prompt) VALUES (%s, %s) RETURNING id", (user_id, prompt)
+        ).fetchone()
+    return str(row["id"])
+
+
+def set_status(project_id, status):
+    with _db() as db:
+        db.execute("UPDATE projects SET status = %s, updated_at = now() WHERE id = %s", (status, project_id))
+
+
+def save_step(project_id, n, tool, args, result):
+    with _db() as db:
+        db.execute(
+            "INSERT INTO steps (project_id, n, tool, args, result) VALUES (%s, %s, %s, %s, %s)",
+            (project_id, n, tool, args, result),
+        )
+
+
+def finish_project(project_id, status, answer, zip_key):
+    with _db() as db:
+        db.execute(
+            "UPDATE projects SET status = %s, answer = %s, zip_key = %s, updated_at = now() WHERE id = %s",
+            (status, answer, zip_key, project_id),
+        )
+
+
+def get_project(user_id, project_id):
+    """Returns the project and its steps, or None if it doesn't exist or isn't this user's."""
+    with _db() as db:
+        project = db.execute(
+            "SELECT id::text, prompt, status, answer, zip_key, created_at FROM projects "
+            "WHERE id = %s AND user_id = %s",
+            (project_id, user_id),
+        ).fetchone()
+        if not project:
+            return None
+        project["steps"] = db.execute(
+            "SELECT id, n, tool, args, result FROM steps WHERE project_id = %s ORDER BY n", (project_id,)
+        ).fetchall()
+    return project
+
+
+def list_projects(user_id):
+    with _db() as db:
+        return db.execute(
+            "SELECT id::text, prompt, status, created_at FROM projects "
+            "WHERE user_id = %s ORDER BY created_at DESC LIMIT 50",
+            (user_id,),
+        ).fetchall()
+
+
+def fail_stuck_projects():
+    """On server start, anything still queued/running died with the old process."""
+    with _db() as db:
+        db.execute(
+            "UPDATE projects SET status = 'failed', answer = 'server restarted mid-run', updated_at = now() "
+            "WHERE status IN ('queued', 'running')"
+        )
