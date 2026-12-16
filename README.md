@@ -10,7 +10,7 @@
 
 Type a task in a chat box. The backend starts a throwaway container with no network. A planner turns the task into steps and acceptance checks, a coder writes and runs the code, and a reviewer verifies it and can send it back. Every step is saved to Postgres, the workspace is zipped to object storage, and the container is destroyed.
 
-> **Project status: early.** The agent pipeline, sandbox, guardrails and observability below are implemented. Evals are being built in the open, part by part; the [roadmap](#roadmap) shows what is done. Do not expose this to untrusted users yet.
+> **Project status: early.** Everything below is implemented and tested with a scripted model. **It has not yet been benchmarked with a real model**, part by part; the [roadmap](#roadmap) shows what is done. Do not expose this to untrusted users yet.
 
 ## Screenshots
 
@@ -43,6 +43,7 @@ Type a task in a chat box. The backend starts a throwaway container with no netw
 - **Guardrails**: credentials are rejected in prompts and redacted from everything saved or sent back to the model, obviously destructive commands are refused, tool output is marked as untrusted data.
 - **Budgets and limits**: tokens, steps and wall clock per run; concurrent and hourly runs per user.
 - **Observability**: JSON logs with request, run and trace ids, OpenTelemetry traces, Prometheus metrics, and a ready-made Grafana dashboard with alerts.
+- **Evals**: ten coding tasks graded by hidden tests inside the sandbox, plus guardrail cases.
 - **Full step log**, stored in Postgres and optionally streamed live over Neon Realtime.
 - **Downloadable results** as a zip through a short-lived signed URL.
 - **Parallel runs** with a configurable cap, and cleanup of leftover containers after a crash.
@@ -99,6 +100,7 @@ frontend/            Vite + React UI
 functions/live/      Neon Function that seals the realtime step-log query
 tests/               unit, container and end-to-end tests, local stand-ins
 deploy/observability Prometheus, Jaeger and Grafana
+evals/               coding tasks, graders and guardrail cases
 ```
 
 **Module rule:** files starting with `_` are private to their folder. Other folders import only from that folder's `__init__.py`, so the sandbox or the LLM provider can be replaced without touching the rest.
@@ -203,6 +205,20 @@ uv run pytest -m docker               # real containers (needs the sandbox image
 
 CI runs all of the above plus an end-to-end run of all three agents with real containers, Postgres, an S3 mock and `tests/mock_neon.py` (a scripted model and fake login), a frontend build, a secret scan and CodeQL. The scripted model tests the plumbing only; it says nothing about model quality.
 
+## Evals
+
+```bash
+uv run python -m evals.run                      # guardrail cases, then every coding task (needs Docker and a model)
+uv run python -m evals.run --guardrails-only    # no model or Docker needed
+uv run python -m evals.run --tasks roman lru_cache --min-pass-rate 1
+```
+
+Each task runs the full planner → coder → reviewer pipeline, then a **hidden test** the agents never saw is run inside the sandbox. No model judges another model. CI checks every grader against a reference solution and against an empty workspace, so a broken test cannot silently score a model wrong.
+
+The report (`evals/results/latest.md`) lists pass or fail, final status, revisions, tool calls, tokens and time per task. A run stops at 1,000,000 tokens. The command exits non-zero below `--min-pass-rate` (default 0.8) or if any guardrail case fails.
+
+**Results:** none published yet. The guardrail cases pass 18/18; the coding tasks have not been run against a real model. To run them in GitHub Actions, add the model secrets and start the [Evals workflow](.github/workflows/evals.yml).
+
 ## Security model
 
 The **container is the security boundary**. Model-written code runs only inside it, with no network and no capabilities. Paths are confined to `/workspace`, and every database read is filtered by the authenticated user.
@@ -226,7 +242,8 @@ Database migrations in `backend/DB/migrations/` are applied at startup. Runs liv
 - [x] Guardrails: secret redaction, tool policy, token and time budgets, rate limits
 - [x] Multi-agent pipeline: planner, coder, reviewer
 - [x] Observability: structured logs, OpenTelemetry traces, Prometheus metrics, Grafana
-- [ ] Evals with hidden tests and published results
+- [x] Evals with hidden tests
+- [ ] Published results for real models
 - [ ] Docker Compose, operations docs, contributor guide
 
 ## License

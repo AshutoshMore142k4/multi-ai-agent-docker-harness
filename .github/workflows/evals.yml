@@ -1,0 +1,34 @@
+# Runs the eval suite against a real model. Manual only, so pull requests can never reach the secrets.
+# Set either NEON_AI_GATEWAY_BASE_URL + NEON_AI_GATEWAY_TOKEN, or OPENAI_API_KEY, as repository secrets.
+name: Evals
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: Model name (empty = the provider's default)
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  evals:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      NEON_AI_GATEWAY_BASE_URL: ${{ secrets.NEON_AI_GATEWAY_BASE_URL }}
+      NEON_AI_GATEWAY_TOKEN: ${{ secrets.NEON_AI_GATEWAY_TOKEN }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      FORGE_MODEL: ${{ inputs.model }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with: { enable-cache: true, python-version: "3.12" }
+      - run: uv sync --locked
+      - run: docker build -t forge-sandbox:latest -f backend/sandbox.Dockerfile backend
+      - run: uv run python -m evals.run
+      - if: always()
+        run: cat evals/results/latest.md >> "$GITHUB_STEP_SUMMARY" || true
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: { name: eval-report, path: evals/results }

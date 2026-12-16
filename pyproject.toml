@@ -36,7 +36,7 @@ package = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["backend"]
+pythonpath = ["backend", "."]
 addopts = "-m 'not docker'"
 markers = ["docker: needs a running Docker daemon and the forge-sandbox image"]
 
@@ -49,8 +49,11 @@ src = ["backend"]
 select = ["E", "F", "I", "B", "UP"]
 ignore = ["B008"]  # FastAPI's Depends() in argument defaults
 
+[tool.ruff.lint.per-file-ignores]
+"evals/tasks.py" = ["E501"]  # programs inside strings
+
 [tool.mypy]
-files = ["backend"]
+files = ["backend", "evals"]
 mypy_path = "backend"
 explicit_package_bases = true
 ignore_missing_imports = true

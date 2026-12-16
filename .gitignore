@@ -8,3 +8,4 @@ dist/
 __pycache__/
 *.pyc
 neon.forge.ts
+evals/results/

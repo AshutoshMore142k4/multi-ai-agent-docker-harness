@@ -59,6 +59,10 @@ jobs:
           (cd backend && uv run uvicorn main:app --port 8000 > ../api.log 2>&1) &
           timeout 60 sh -c 'until curl -sf http://127.0.0.1:8000/health; do sleep 1; done'
           uv run python tests/e2e.py http://127.0.0.1:8000 http://127.0.0.1:5002
+      - name: Eval harness works end to end (scripted model, so this says nothing about quality)
+        run: |
+          set -a; . tests/local.env; set +a
+          uv run python -m evals.run --tasks fizzbuzz --min-pass-rate 1
       - name: Traces reached Jaeger
         run: |
           for path in /api/services "/api/traces?service=forge&limit=1" /api/v3/services "/api/v3/operations?service=forge"; do
