@@ -25,6 +25,10 @@ class Settings(BaseSettings):
     forge_model: str | None = None
     forge_llm_timeout: float = Field(120, gt=0)
     forge_llm_retries: int = Field(2, ge=0, le=5)
+    forge_planner_model: str | None = None  # per-role overrides of forge_model
+    forge_coder_model: str | None = None
+    forge_reviewer_model: str | None = None
+    forge_max_revisions: int = Field(2, ge=0, le=5)  # times the reviewer may send work back
 
     forge_max_parallel: int = Field(3, ge=1, le=50)
     forge_max_steps: int = Field(25, ge=1, le=200)
@@ -48,6 +52,9 @@ class Settings(BaseSettings):
     def model(self) -> str:
         # each provider needs a default it actually serves
         return self.forge_model or ("gpt-oss-120b" if self.neon_ai_gateway_base_url else "gpt-5-mini")
+
+    def model_for(self, role: str) -> str:
+        return getattr(self, f"forge_{role}_model", None) or self.model
 
     def problems(self) -> list[str]:
         """What would make every request or run fail. Checked at startup."""

@@ -25,8 +25,20 @@ def _client():
     )
 
 
-def chat(messages, tools):
+def _as_text(content):
+    """Some reasoning models return a list of parts instead of a string; keep the text ones."""
+    if isinstance(content, list):
+        return "".join(p.get("text", "") for p in content if isinstance(p, dict) and p.get("type") == "text")
+    return content
+
+
+def chat(messages, tools=None, model=None):
     """One LLM call. Returns the assistant message (.content, .tool_calls) and the tokens it cost."""
-    response = _client().chat.completions.create(model=get_settings().model, messages=messages, tools=tools)
+    request = {"model": model or get_settings().model, "messages": messages}
+    if tools:
+        request["tools"] = tools
+    response = _client().chat.completions.create(**request)
+    message = response.choices[0].message
+    message.content = _as_text(message.content)
     usage = response.usage
-    return response.choices[0].message, usage.total_tokens if usage else 0
+    return message, usage.total_tokens if usage else 0

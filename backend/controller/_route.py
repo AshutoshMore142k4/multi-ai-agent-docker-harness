@@ -61,3 +61,13 @@ def download(project_id: UUID, user: str = Depends(current_user)):
     if not url:
         raise HTTPException(404, "no files yet")
     return {"url": url}
+
+
+@router.post("/projects/{project_id}/cancel", status_code=202)
+def cancel(project_id: UUID, user: str = Depends(current_user)):
+    result = brain.cancel_project(user, str(project_id))
+    if result is None:
+        raise HTTPException(404, "not found")
+    if not result:
+        raise HTTPException(409, "the run has already finished")
+    return {"cancelling": True}

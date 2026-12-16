@@ -5,7 +5,7 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 
-type Step = { id: string; n: number; tool: string; args: string; result: string };
+type Step = { id: string; n: number; agent: string; tool: string; args: string; result: string };
 
 const authBase = process.env.NEON_AUTH_BASE_URL!.replace(/\/+$/, "");
 const jwks = createRemoteJWKSet(new URL(process.env.NEON_AUTH_JWKS_URL ?? `${authBase}/.well-known/jwks.json`));
@@ -35,7 +35,7 @@ app.post("/steps", async (c) => {
 
   // Authorization lives in the query: the join only returns steps of this user's project
   const query = rawSql<Step>(
-    "SELECT steps.id, steps.n, steps.tool, steps.args, steps.result FROM steps " +
+    "SELECT steps.id, steps.n, steps.agent, steps.tool, steps.args, steps.result FROM steps " +
       "INNER JOIN projects ON projects.id = steps.project_id " +
       "WHERE projects.user_id = $1 AND steps.project_id = $2::uuid ORDER BY steps.n",
     [userId, projectId],

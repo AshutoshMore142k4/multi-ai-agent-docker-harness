@@ -1,0 +1,45 @@
+name: Screenshots
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: forge
+          POSTGRES_DB: neondb
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5433:5432"]
+        options: --health-cmd "pg_isready -U forge -d neondb" --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with: { enable-cache: true, python-version: "3.12" }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - run: uv sync --locked && npm ci
+      - run: uv run --with playwright playwright install --with-deps chromium
+      - run: docker build -t forge-sandbox:latest -f backend/sandbox.Dockerfile backend
+      - name: Run the app with the scripted model and capture it
+        run: |
+          uv run moto_server -p 5001 > moto.log 2>&1 &
+          (cd tests && uv run uvicorn mock_neon:app --port 5002 > ../mock.log 2>&1) &
+          set -a; . tests/local.env; set +a
+          # no login in the screenshots: empty values count as unset
+          export NEON_AUTH_BASE_URL= NEON_AUTH_JWKS_URL= FORGE_DEV_NO_AUTH=1 FORGE_MAX_RUNS_PER_HOUR=20
+          sleep 3
+          uv run python -c "import boto3; boto3.client('s3').create_bucket(Bucket='workspaces')"
+          (cd backend && uv run uvicorn main:app --port 8000 > ../api.log 2>&1) &
+          npm run dev > web.log 2>&1 &
+          timeout 60 sh -c 'until curl -sf http://127.0.0.1:8000/health && curl -sf http://localhost:5173 >/dev/null; do sleep 1; done'
+          uv run --with playwright python scripts/screenshots.py shots
+      - uses: actions/upload-artifact@v7
+        with: { name: screenshots, path: shots }
+      - if: failure()
+        run: tail -n 80 api.log mock.log moto.log web.log

@@ -1,6 +1,8 @@
+import threading
+
 import pytest
 
-from guardrails import BudgetExceeded, RunBudget, check_command, find_secret, redact, wrap_tool_output
+from guardrails import BudgetExceeded, Cancelled, RunBudget, check_command, find_secret, redact, wrap_tool_output
 
 # assembled at runtime so secret scanners do not flag this file
 SECRETS = [
@@ -56,3 +58,12 @@ def test_tool_output_cannot_close_its_wrapper():
 def test_budget_time_limit():
     with pytest.raises(BudgetExceeded):
         RunBudget(max_tokens=10, max_seconds=0).check()
+
+
+def test_cancelled_run_stops_before_the_next_call():
+    event = threading.Event()
+    budget = RunBudget(max_tokens=10, max_seconds=60, cancel=event)
+    budget.check()
+    event.set()
+    with pytest.raises(Cancelled):
+        budget.check()

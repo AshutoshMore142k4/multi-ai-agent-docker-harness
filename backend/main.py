@@ -27,7 +27,7 @@ async def lifespan(_app):
     problems = get_settings().problems()
     if problems:
         raise RuntimeError("Configuration errors:\n - " + "\n - ".join(problems))
-    DB.init_schema()
+    DB.migrate()
     DB.fail_stuck_projects()
     try:
         sandbox.cleanup_leftovers()

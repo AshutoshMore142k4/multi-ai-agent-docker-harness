@@ -1,6 +1,6 @@
 # Forge
 
-**A self-hosted AI coding agent that writes and runs code inside a locked-down Docker sandbox.**
+**A self-hosted multi-agent coding system: a planner, a coder and a reviewer build and check code inside a locked-down Docker sandbox.**
 
 [![CI](https://github.com/AshutoshMore142k4/multi-ai-agent-docker-harness/actions/workflows/ci.yml/badge.svg)](https://github.com/AshutoshMore142k4/multi-ai-agent-docker-harness/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -8,14 +8,15 @@
 ![Node 20+](https://img.shields.io/badge/node-20%2B-green)
 ![Status: early](https://img.shields.io/badge/status-early-orange)
 
-Type a task in a chat box. The backend starts a throwaway container with no network, an LLM loop writes and runs code in it, every step is saved to Postgres, the workspace is zipped to object storage, and the container is destroyed.
+Type a task in a chat box. The backend starts a throwaway container with no network. A planner turns the task into steps and acceptance checks, a coder writes and runs the code, and a reviewer verifies it and can send it back. Every step is saved to Postgres, the workspace is zipped to object storage, and the container is destroyed.
 
-> **Project status: early.** The single-agent core below is implemented. The multi-agent pipeline, guardrails, observability and evals are being built in the open, part by part; the [roadmap](#roadmap) shows what is done. Do not expose this to untrusted users yet.
+> **Project status: early.** The agent pipeline, sandbox and guardrails below are implemented. Observability and evals are being built in the open, part by part; the [roadmap](#roadmap) shows what is done. Do not expose this to untrusted users yet.
 
 ## Features
 
 - **Sandboxed execution**: non-root user, 512 MB memory, 1 CPU, 128 processes, no network, all Linux capabilities dropped, `no-new-privileges`.
-- **Small, readable agent loop** with four tools: `list_files`, `read_file`, `write_file`, `run_command`.
+- **Three agents, one small loop**: a planner (no tools), a coder (`list_files`, `read_file`, `write_file`, `run_command`) and a reviewer (no `write_file`) with a bounded number of revision rounds. A model per role if you want.
+- **Cancel** a run from the UI or API.
 - **One file per provider concern**: Neon AI Gateway or plain OpenAI, chosen by environment variables.
 - **Login and isolation**: Neon Auth JWTs verified against the branch JWKS; other users get `404`.
 - **Validated input**: typed settings checked at startup, strict schemas for every tool call, bounded prompt and file sizes.
@@ -32,13 +33,35 @@ Type a task in a chat box. The backend starts a throwaway container with no netw
 flowchart LR
     UI[React UI] -->|REST + JWT| API[FastAPI controller]
     API --> Brain[brain: run one project]
-    Brain --> Harness[harness: agent loop]
+    Brain --> Harness[harness: orchestrator]
     Harness -->|chat completions| LLM[(AI Gateway or OpenAI)]
-    Harness -->|tool calls| Sandbox[Docker sandbox]
+    Harness -->|validated tool calls| Sandbox[Docker sandbox]
     Brain --> DB[(Postgres)]
     Brain --> S3[(S3 object storage)]
     DB -.live query.-> Fn[Neon Function] -.-> UI
 ```
+
+### The pipeline
+
+```mermaid
+flowchart LR
+    T([Task]) --> P[Planner: steps and acceptance checks]
+    P --> C[Coder: writes and runs code]
+    C --> R{Reviewer: verifies}
+    R -->|approve| D([done])
+    R -->|revise, up to 2 times| C
+    R -->|still not approved| N([needs_review])
+```
+
+Planner and reviewer replies are validated against a schema, with one repair attempt. An invalid plan falls back to the task itself; an invalid verdict ends the run as `needs_review`, never as `done`.
+
+| Status | Meaning |
+| --- | --- |
+| `done` | The reviewer approved |
+| `needs_review` | Finished, but not approved |
+| `failed` | Internal error or step limit |
+| `budget_exceeded` | Token or time budget used up |
+| `cancelled` | Stopped by the user |
 
 ```
 backend/
@@ -46,8 +69,8 @@ backend/
   config.py          every setting, typed and validated
   brain/             runs one project start to finish (the only module that wires the others)
   controller/        HTTP routes and JWT verification
-  DB/                Postgres tables and object storage
-  harness/           agent loop, LLM client, tool schemas, tool execution
+  DB/                Postgres migrations and queries, object storage
+  harness/           orchestrator, roles, tool loop, LLM client, tool schemas
   sandbox/           container limits, exec, file transfer, cleanup
   guardrails/        secret redaction, command policy, budgets
   sandbox.Dockerfile image every run starts from
@@ -106,7 +129,9 @@ The AI Gateway needs a Neon plan that includes it, with credits; otherwise every
 | `OPENAI_API_KEY` | LLM through OpenAI when the gateway is unset | unset |
 | `FORGE_MODEL` | Model name | `gpt-oss-120b` (gateway), `gpt-5-mini` (OpenAI) |
 | `FORGE_MAX_PARALLEL` | Sandboxes running at once | `3` |
-| `FORGE_MAX_STEPS` | Model turns per run | `25` |
+| `FORGE_MAX_STEPS` | Model turns per coder pass (reviewer: 10) | `25` |
+| `FORGE_PLANNER_MODEL`, `FORGE_CODER_MODEL`, `FORGE_REVIEWER_MODEL` | Model per role | `FORGE_MODEL` |
+| `FORGE_MAX_REVISIONS` | Times the reviewer may send work back | `2` |
 | `FORGE_MAX_TOKENS`, `FORGE_MAX_SECONDS` | Budget per run | `200000`, `900` |
 | `FORGE_MAX_ACTIVE_RUNS`, `FORGE_MAX_RUNS_PER_HOUR` | Limits per user | `2`, `20` |
 | `FORGE_LLM_TIMEOUT`, `FORGE_LLM_RETRIES` | Per-call timeout (seconds) and retries | `120`, `2` |
@@ -121,7 +146,8 @@ The AI Gateway needs a Neon plan that includes it, with credits; otherwise every
 | `GET` | `/health` | Liveness check |
 | `POST` | `/projects` | Start a run: `{"prompt": "..."}` |
 | `GET` | `/projects` | Your recent runs |
-| `GET` | `/projects/{id}` | Status, steps and answer |
+| `GET` | `/projects/{id}` | Status, steps, tokens and answer |
+| `POST` | `/projects/{id}/cancel` | Stop before the next model or tool call |
 | `GET` | `/projects/{id}/download` | Signed URL for the workspace zip |
 
 ## Testing
@@ -132,7 +158,7 @@ uv run pytest                         # unit tests, no services needed
 uv run pytest -m docker               # real containers (needs the sandbox image)
 ```
 
-CI runs all of the above plus an end-to-end run against Postgres, an S3 mock and `tests/mock_neon.py` (a scripted model and fake login), a frontend build, a secret scan and CodeQL. The scripted model tests the plumbing only; it says nothing about model quality.
+CI runs all of the above plus an end-to-end run of all three agents with real containers, Postgres, an S3 mock and `tests/mock_neon.py` (a scripted model and fake login), a frontend build, a secret scan and CodeQL. The scripted model tests the plumbing only; it says nothing about model quality.
 
 ## Security model
 
@@ -147,13 +173,15 @@ The **container is the security boundary**. Model-written code runs only inside 
 
 Total disk use of a workspace is not capped (single files are). A Docker container is also a weaker boundary than a microVM; do not run this for hostile tenants.
 
+Database migrations in `backend/DB/migrations/` are applied at startup. Runs live inside the API process, so run **one API instance**.
+
 ## Roadmap
 
-- [x] Single-agent loop, Docker sandbox, step log, downloads, login
+- [x] Agent loop, Docker sandbox, step log, downloads, login
 - [x] CI, lockfile, linting, unit tests
 - [x] Typed config, input validation, sandbox hardening
 - [x] Guardrails: secret redaction, tool policy, token and time budgets, rate limits
-- [ ] Multi-agent pipeline: planner, coder, reviewer
+- [x] Multi-agent pipeline: planner, coder, reviewer
 - [ ] Observability: structured logs, OpenTelemetry traces, Prometheus metrics, Grafana
 - [ ] Evals with hidden tests and published results
 - [ ] Docker Compose, operations docs, contributor guide
