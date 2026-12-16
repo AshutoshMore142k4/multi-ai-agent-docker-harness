@@ -1,0 +1,85 @@
+# A self-contained local stack: API, UI, Postgres and S3-compatible storage.
+#
+#   cp .env.example .env        # set OPENAI_API_KEY, or the NEON_AI_GATEWAY_* pair
+#   docker compose up --build   # then open http://localhost:5173
+#
+# No accounts at all? Add the demo override, which answers with a scripted model:
+#   docker compose -f docker-compose.yml -f docker-compose.demo.yml up --build
+#
+# Single user, no login, listening on 127.0.0.1 only. Do not expose it to a network.
+name: forge
+
+services:
+  sandbox-image:  # builds the image every run starts from, then exits
+    image: forge-sandbox:latest
+    build: { context: backend, dockerfile: sandbox.Dockerfile }
+    command: ["true"]
+
+  db:
+    image: postgres:17
+    environment: { POSTGRES_USER: forge, POSTGRES_PASSWORD: forge, POSTGRES_DB: forge }
+    volumes: [dbdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "forge"]
+      interval: 3s
+      retries: 20
+
+  storage:  # in memory: downloads disappear when the stack stops
+    image: motoserver/moto:5.1.14
+    ports: ["127.0.0.1:9000:5000"]
+
+  bucket:
+    image: forge-api:local
+    pull_policy: never
+    environment: &s3
+      AWS_ACCESS_KEY_ID: local
+      AWS_SECRET_ACCESS_KEY: local
+      AWS_REGION: us-east-1
+      AWS_ENDPOINT_URL_S3: http://storage:5000
+    command:
+      - python
+      - -c
+      - |
+        import boto3, time
+        for attempt in range(30):
+            try:
+                boto3.client("s3").create_bucket(Bucket="workspaces")
+                break
+            except Exception:
+                time.sleep(1)
+        else:
+            raise SystemExit("storage did not come up")
+    depends_on: [storage]
+
+  api:
+    image: forge-api:local
+    build: { context: ., dockerfile: deploy/api.Dockerfile }
+    # The API starts sandboxes through the host's Docker socket. That is root-equivalent access to the
+    # host, so it needs user root here and must never be reachable by people you do not trust.
+    user: root
+    volumes: [/var/run/docker.sock:/var/run/docker.sock]
+    environment:
+      <<: *s3
+      FORGE_S3_PUBLIC_ENDPOINT: http://localhost:9000
+      FORGE_BUCKET: workspaces
+      DATABASE_URL: postgresql://forge:forge@db:5432/forge
+      FORGE_DEV_NO_AUTH: "1"
+      NEON_AUTH_BASE_URL: ""
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      NEON_AI_GATEWAY_BASE_URL: ${NEON_AI_GATEWAY_BASE_URL:-}
+      NEON_AI_GATEWAY_TOKEN: ${NEON_AI_GATEWAY_TOKEN:-}
+      FORGE_MODEL: ${FORGE_MODEL:-}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+    ports: ["127.0.0.1:8000:8000"]
+    depends_on:
+      db: { condition: service_healthy }
+      bucket: { condition: service_completed_successfully }
+      sandbox-image: { condition: service_completed_successfully }
+
+  web:
+    build: { context: ., dockerfile: deploy/web.Dockerfile }
+    ports: ["127.0.0.1:5173:80"]
+    depends_on: [api]
+
+volumes:
+  dbdata:

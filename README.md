@@ -12,6 +12,20 @@ Type a task in a chat box. The backend starts a throwaway container with no netw
 
 > **Project status: early.** Everything below is implemented and tested with a scripted model. **It has not yet been benchmarked with a real model**, part by part; the [roadmap](#roadmap) shows what is done. Do not expose this to untrusted users yet.
 
+## Try it in one command
+
+With Docker and no accounts at all:
+
+```bash
+git clone https://github.com/AshutoshMore142k4/multi-ai-agent-docker-harness.git
+cd multi-ai-agent-docker-harness
+docker compose -f docker-compose.yml -f docker-compose.demo.yml up --build
+```
+
+Open http://localhost:5173. Demo mode replays a scripted FizzBuzz session, with real containers running real commands. For a real model, put `OPENAI_API_KEY` (or the Neon AI Gateway variables) in `.env` and run `docker compose up --build`.
+
+This stack is single-user with no login and listens on `127.0.0.1` only. The API container uses the host's Docker socket, so treat it as having full access to your machine.
+
 ## Screenshots
 
 <p align="center">
@@ -105,13 +119,11 @@ evals/               coding tasks, graders and guardrail cases
 
 **Module rule:** files starting with `_` are private to their folder. Other folders import only from that folder's `__init__.py`, so the sandbox or the LLM provider can be replaced without touching the rest.
 
-## Quickstart
+## Run it for development
 
 **Requirements:** Python 3.12, [uv](https://docs.astral.sh/uv/), Node 20+, Docker, and a [Neon](https://neon.com) project (or your own Postgres and S3-compatible storage).
 
 ```bash
-git clone https://github.com/AshutoshMore142k4/multi-ai-agent-docker-harness.git
-cd multi-ai-agent-docker-harness
 cp .env.example .env        # fill in the values
 
 docker build -t forge-sandbox:latest -f backend/sandbox.Dockerfile backend
@@ -149,6 +161,7 @@ The AI Gateway needs a Neon plan that includes it, with credits; otherwise every
 | `NEON_AUTH_BASE_URL` | Login; the JWKS URL is derived from it | required unless dev mode |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_ENDPOINT_URL_S3`, `AWS_REGION` | Object storage | required |
 | `S3_BUCKET` / `FORGE_BUCKET` | Bucket for workspace zips | `workspaces` |
+| `FORGE_S3_PUBLIC_ENDPOINT` | Storage address browsers use, if different | the endpoint above |
 | `NEON_AI_GATEWAY_BASE_URL`, `NEON_AI_GATEWAY_TOKEN` | LLM through Neon | unset |
 | `OPENAI_API_KEY` | LLM through OpenAI when the gateway is unset | unset |
 | `FORGE_MODEL` | Model name | `gpt-oss-120b` (gateway), `gpt-5-mini` (OpenAI) |
@@ -244,7 +257,23 @@ Database migrations in `backend/DB/migrations/` are applied at startup. Runs liv
 - [x] Observability: structured logs, OpenTelemetry traces, Prometheus metrics, Grafana
 - [x] Evals with hidden tests
 - [ ] Published results for real models
-- [ ] Docker Compose, operations docs, contributor guide
+- [x] Docker Compose, operations docs, contributor guide
+- [ ] Job queue so the API can run as more than one instance
+- [ ] MicroVM or remote sandbox backend
+
+## Documentation
+
+| | |
+| --- | --- |
+| [Architecture](docs/architecture.md) | Modules, one run end to end, design trade-offs |
+| [Guardrails](docs/guardrails.md) | Every limit and check, and what each does not cover |
+| [Observability](docs/observability.md) | Log fields, trace tree, metrics, alerts |
+| [Evals](docs/evals.md) | What is measured and how to add a task |
+| [Runbook](docs/runbook.md) | Symptoms and fixes, checklist before going public |
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md), the [code of conduct](CODE_OF_CONDUCT.md) and the [security policy](SECURITY.md).
 
 ## License
 

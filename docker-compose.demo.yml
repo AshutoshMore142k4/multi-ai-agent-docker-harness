@@ -1,0 +1,16 @@
+# Demo mode: a scripted model instead of a real one. The containers and tool runs are real.
+services:
+  model:
+    image: forge-api:local
+    pull_policy: never
+    volumes: [./tests:/demo:ro]
+    working_dir: /demo
+    command: ["uvicorn", "mock_neon:app", "--host", "0.0.0.0", "--port", "5002"]
+
+  api:
+    environment:
+      NEON_AI_GATEWAY_BASE_URL: http://model:5002
+      NEON_AI_GATEWAY_TOKEN: test-gateway-token
+      FORGE_MODEL: scripted-demo
+    depends_on:
+      model: { condition: service_started }

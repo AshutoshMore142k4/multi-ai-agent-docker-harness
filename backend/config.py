@@ -18,6 +18,7 @@ class Settings(BaseSettings):
 
     aws_endpoint_url_s3: str | None = None
     aws_region: str | None = None
+    forge_s3_public_endpoint: str | None = None  # for download links, if browsers use another host name
     forge_bucket: str | None = None
     s3_bucket: str | None = None  # what `neon env pull` writes
 
